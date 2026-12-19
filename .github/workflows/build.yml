@@ -1,0 +1,135 @@
+name: Build WeKnora v0.9.1 SQLite FTS5 image
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+env:
+  IMAGE: ghcr.io/yangchuansheng/weknora-app
+  TAG: v0.9.1-sqlite-fts5
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+            runs: ubuntu-latest
+          - arch: arm64
+            platform: linux/arm64
+            runs: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runs }}
+    timeout-minutes: 90
+    steps:
+      - name: Checkout official WeKnora v0.9.1
+        uses: actions/checkout@v6
+        with:
+          repository: Tencent/WeKnora
+          ref: v0.9.1
+          path: weknora
+
+      - name: Enable SQLite FTS5 alongside the official build tags
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("weknora/docker/Dockerfile.app")
+          text = path.read_text()
+          old = "make build-prod GO_BUILD_TAGS=anydoc;"
+          new = "make build-prod GO_BUILD_TAGS='anydoc sqlite_fts5';"
+          if text.count(old) != 1:
+              raise SystemExit("unexpected Dockerfile build command")
+          text = text.replace(old, new)
+          old_else = "make build-prod;"
+          new_else = "make build-prod GO_BUILD_TAGS=sqlite_fts5;"
+          if text.count(old_else) != 1:
+              raise SystemExit("unexpected Dockerfile fallback build command")
+          path.write_text(text.replace(old_else, new_else))
+          PY
+          git -C weknora diff -- docker/Dockerfile.app
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare version info
+        id: version
+        working-directory: weknora
+        run: |
+          eval "$(./scripts/get_version.sh env)"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "commit_id=$COMMIT_ID" >> "$GITHUB_OUTPUT"
+          echo "build_time=$BUILD_TIME" >> "$GITHUB_OUTPUT"
+          platform="${{ matrix.platform }}"
+          echo "PLATFORM_PAIR=${platform//\//-}" >> "$GITHUB_ENV"
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: weknora
+          file: weknora/docker/Dockerfile.app
+          platforms: ${{ matrix.platform }}
+          push: true
+          tags: ${{ env.IMAGE }}
+          build-args: |
+            VERSION_ARG=${{ steps.version.outputs.version }}
+            COMMIT_ID_ARG=${{ steps.version.outputs.commit_id }}
+            BUILD_TIME_ARG=${{ steps.version.outputs.build_time }}
+            WITH_ANYDOC=1
+          labels: |
+            org.opencontainers.image.source=https://github.com/Tencent/WeKnora
+            org.opencontainers.image.revision=71c32af9273482e0dad013d0e3bea2f4d719516c
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+
+      - name: Export digest
+        run: |
+          mkdir -p "${{ runner.temp }}/digests"
+          digest="${{ steps.build.outputs.digest }}"
+          touch "${{ runner.temp }}/digests/${digest#sha256:}"
+
+      - name: Upload digest
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ env.PLATFORM_PAIR }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  merge:
+    runs-on: ubuntu-latest
+    needs: build
+    steps:
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Login to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Publish multi-platform manifest
+        run: |
+          docker buildx imagetools create \
+            --tag "${IMAGE}:${TAG}" \
+            $(printf '%s@sha256:%s ' "${IMAGE}" *)
+          docker buildx imagetools inspect "${IMAGE}:${TAG}"
