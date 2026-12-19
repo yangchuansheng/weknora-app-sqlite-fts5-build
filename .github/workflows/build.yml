@@ -1,4 +1,4 @@
-name: Build WeKnora v0.9.1 SQLite FTS5 image
+name: Build WeKnora v0.9.1 Sealos image
 
 on:
   workflow_dispatch:
@@ -9,7 +9,7 @@ permissions:
 
 env:
   IMAGE: ghcr.io/yangchuansheng/weknora-app
-  TAG: v0.9.1-sqlite-fts5
+  TAG: v0.9.1-sqlite-fts5-pg
 
 jobs:
   build:
@@ -50,6 +50,28 @@ jobs:
           path.write_text(text.replace(old_else, new_else))
           PY
           git -C weknora diff -- docker/Dockerfile.app
+
+      - name: Make PostgreSQL generated-question filtering ParadeDB-compatible
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          path = Path("weknora/internal/application/repository/retriever/postgres/repository.go")
+          text = path.read_text()
+          old = '''\t\tSQL: fmt.Sprintf(
+\t\t\t"NOT (knowledge_base_id IN (%s) AND %s)",
+\t\t\tstrings.Join(placeholders, ", "),
+\t\t\ttypes.GeneratedQuestionRowPredicate(""),
+\t\t),'''
+          new = '''\t\tSQL: fmt.Sprintf(
+\t\t\t"((knowledge_base_id IN (%s) AND %s) IS FALSE)",
+\t\t\tstrings.Join(placeholders, ", "),
+\t\t\ttypes.GeneratedQuestionRowPredicate(""),
+\t\t),'''
+          if text.count(old) != 1:
+              raise SystemExit("unexpected generated-question exclusion clause")
+          path.write_text(text.replace(old, new))
+          PY
+          git -C weknora diff -- internal/application/repository/retriever/postgres/repository.go
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
