@@ -57,16 +57,8 @@ jobs:
           from pathlib import Path
           path = Path("weknora/internal/application/repository/retriever/postgres/repository.go")
           text = path.read_text()
-          old = '''\t\tSQL: fmt.Sprintf(
-\t\t\t"NOT (knowledge_base_id IN (%s) AND %s)",
-\t\t\tstrings.Join(placeholders, ", "),
-\t\t\ttypes.GeneratedQuestionRowPredicate(""),
-\t\t),'''
-          new = '''\t\tSQL: fmt.Sprintf(
-\t\t\t"((knowledge_base_id IN (%s) AND %s) IS FALSE)",
-\t\t\tstrings.Join(placeholders, ", "),
-\t\t\ttypes.GeneratedQuestionRowPredicate(""),
-\t\t),'''
+          old = "\t\tSQL: fmt.Sprintf(\n\t\t\t\"NOT (knowledge_base_id IN (%s) AND %s)\",\n\t\t\tstrings.Join(placeholders, \", \"),\n\t\t\ttypes.GeneratedQuestionRowPredicate(\"\"),\n\t\t),"
+          new = "\t\tSQL: fmt.Sprintf(\n\t\t\t\"((knowledge_base_id IN (%s) AND %s) IS FALSE)\",\n\t\t\tstrings.Join(placeholders, \", \"),\n\t\t\ttypes.GeneratedQuestionRowPredicate(\"\"),\n\t\t),"
           if text.count(old) != 1:
               raise SystemExit("unexpected generated-question exclusion clause")
           path.write_text(text.replace(old, new))
