@@ -144,7 +144,11 @@ jobs:
       - name: Publish multi-platform manifest
         run: |
           cd "${{ runner.temp }}/digests"
+          sources=()
+          for digest in *; do
+            sources+=("${IMAGE}@sha256:${digest}")
+          done
           docker buildx imagetools create \
             --tag "${IMAGE}:${TAG}" \
-            $(printf '%s@sha256:%s ' "${IMAGE}" *)
+            "${sources[@]}"
           docker buildx imagetools inspect "${IMAGE}:${TAG}"
