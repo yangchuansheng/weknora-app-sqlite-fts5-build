@@ -129,6 +129,7 @@ jobs:
 
       - name: Publish multi-platform manifest
         run: |
+          cd "${{ runner.temp }}/digests"
           docker buildx imagetools create \
             --tag "${IMAGE}:${TAG}" \
             $(printf '%s@sha256:%s ' "${IMAGE}" *)
